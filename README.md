@@ -1,6 +1,108 @@
 # Wilayah Indonesia Ekstraktor
 
-Repositori ini berisi data wilayah administrasi pemerintahan Indonesia dan pemetaan kode pos yang bersumber dari dump SQL (`wilayah.sql` dan `wilayah_kodepos.sql`), lalu dikonversi menjadi berkas CSV (`wilayah.csv` dan `wilayah_kodepos.csv`) agar lebih mudah diekstrak dan diolah.
+Repositori ini berisi data wilayah administrasi pemerintahan Indonesia, pemetaan kode pos, serta aplikasi CLI berbasis **Go** (hanya *standard library*) untuk:
+
+1. Mengekstrak `source/wilayah.csv` dan `source/wilayah_kodepos.csv` menjadi 4 file CSV terpisah berdasarkan hierarki level wilayah di folder `data/`.
+2. Menghasilkan **DDL SQL** (`postgres` atau `mysql`), **file CSV baru ber-ID** (mendukung **Integer efisien per tabel** maupun **UUID v7** monotonic RFC 9562) beserta relasi *foreign key* dan `kode_wilayah`, serta **`metadata.txt`** di dalam folder bertimestamp `generate/<YYYYMMDD_HHMMSS>/`.
+
+## Tujuan Proyek
+
+Proyek ini dibuat untuk menyediakan **skema database wilayah administrasi Indonesia yang menggunakan *surrogate key* (`id`) terpisah**—bukan menjadikan `kode_wilayah` sebagai *primary key*—sehingga relasi antar tabel lebih fleksibel dan tahan terhadap perubahan atau pemekaran kode wilayah di masa mendatang, sambil tetap mempertahankan kolom `kode_wilayah` sebagai referensi unik serta **mengintegrasikan data `kode_pos`** langsung ke dalam tabel `desa_kelurahan`.
+
+## Struktur Proyek
+
+```text
+.
+├── source/                  # Data mentah SQL & CSV sumber (cahyadsn)
+│   ├── wilayah.sql
+│   ├── wilayah.csv
+│   ├── wilayah_kodepos.sql
+│   └── wilayah_kodepos.csv
+├── data/                    # Hasil ekstraksi 4 level wilayah (+ kode_pos pada desa/kelurahan)
+│   ├── provinsi.csv
+│   ├── kabupaten_kota.csv
+│   ├── kecamatan.csv
+│   └── desa_kelurahan.csv
+├── generate/                # Output hasil generate DDL, CSV ber-ID, & metadata.txt per timestamp
+├── main.go                  # Entry point CLI (mode interaktif & subcommand)
+├── extractor.go             # Ekstraktor source CSV -> data/
+├── generator.go             # Generator DDL, CSV ber-ID + FK, & metadata.txt
+├── uuidv7.go                # Generator UUID v7 monotonic (RFC 9562)
+├── extractor_test.go        # Unit & integration test ekstraktor
+├── generator_test.go        # Unit & integration test generator & UUID v7
+└── go.mod
+```
+
+## Penggunaan CLI
+
+### 1. Mode Interaktif
+
+Jalankan tanpa argumen untuk memilih operasi (`extract` atau `generate`), jenis ID (`int` atau `uuidv7`), serta dialek SQL (`postgres` atau `mysql`) secara interaktif di terminal:
+
+```bash
+go run .
+```
+
+### 2. Subcommand `extract` (`source/` → `data/`)
+
+Memecah `source/wilayah.csv` menjadi 4 file CSV sesuai level wilayah dan menggabungkan `kode_pos` dari `source/wilayah_kodepos.csv` ke `data/desa_kelurahan.csv`:
+
+```bash
+go run . extract
+```
+
+Flag yang tersedia:
+- `-wilayah` — path file sumber wilayah (default: `source/wilayah.csv`)
+- `-kodepos` — path file sumber kode pos (default: `source/wilayah_kodepos.csv`)
+- `-out` — folder output hasil ekstraksi (default: `data`)
+
+Output di folder `data/`:
+
+| File | Kolom | Jumlah Data |
+| :--- | :--- | ---: |
+| `data/provinsi.csv` | `kode_wilayah,nama` | 38 |
+| `data/kabupaten_kota.csv` | `kode_wilayah,nama` | 514 |
+| `data/kecamatan.csv` | `kode_wilayah,nama` | 7.285 |
+| `data/desa_kelurahan.csv` | `kode_wilayah,nama,kode_pos` | 83.762 |
+
+### 3. Subcommand `generate` (`data/` → `generate/<timestamp>/`)
+
+Membuat folder baru bertimestamp di dalam `generate/` berisi `ddl.sql`, 4 file CSV baru yang memiliki kolom `id`, kolom *foreign key* induknya, dan `kode_wilayah` (`UNIQUE`), serta `metadata.txt`:
+
+```bash
+# Integer efisien per tabel + DDL PostgreSQL (default)
+go run . generate -id int -dialect postgres
+
+# UUID v7 monotonic + DDL MySQL / MariaDB
+go run . generate -id uuidv7 -dialect mysql
+```
+
+Flag yang tersedia:
+- `-data` — folder sumber CSV hasil ekstraksi (default: `data`)
+- `-out` — folder dasar output generate (default: `generate`)
+- `-id` — pilihan tipe ID: `int` atau `uuidv7` (default: `int`)
+- `-dialect` — dialek SQL DDL: `postgres` atau `mysql` (default: `postgres`)
+
+#### Skema & Efisiensi Pemilihan ID
+
+| Tabel | Jumlah Baris | Kolom CSV Baru | Tipe ID (`-id int`, PostgreSQL) | Tipe ID (`-id int`, MySQL) | Tipe ID (`-id uuidv7`) |
+| :--- | ---: | :--- | :--- | :--- | :--- |
+| `provinsi` | 38 | `id,kode_wilayah,nama` | `SMALLINT` | `TINYINT UNSIGNED` | `UUID` / `CHAR(36)` |
+| `kabupaten_kota` | 514 | `id,provinsi_id,kode_wilayah,nama` | `SMALLINT` | `SMALLINT UNSIGNED` | `UUID` / `CHAR(36)` |
+| `kecamatan` | 7.285 | `id,kabupaten_kota_id,kode_wilayah,nama` | `SMALLINT` | `SMALLINT UNSIGNED` | `UUID` / `CHAR(36)` |
+| `desa_kelurahan` | 83.762 | `id,kecamatan_id,kode_wilayah,nama,kode_pos` | `INTEGER` | `INT UNSIGNED` | `UUID` / `CHAR(36)` |
+
+Setiap eksekusi `generate` menghasilkan folder baru `generate/<YYYYMMDD_HHMMSS>/` berisi:
+- `ddl.sql` — skrip DDL lengkap (`DROP TABLE IF EXISTS`, `CREATE TABLE`, `PRIMARY KEY`, `UNIQUE (kode_wilayah)`, `FOREIGN KEY`, dan `INDEX`).
+- `provinsi.csv`, `kabupaten_kota.csv`, `kecamatan.csv`, `desa_kelurahan.csv` — data CSV dengan `id` dan *foreign key* yang sudah terpetakan.
+- `metadata.txt` — catatan waktu generate (RFC 3339), pilihan ID, dialek SQL, rincian tipe kolom per tabel, serta durasi eksekusi.
+
+### 4. Pengujian
+
+```bash
+go test -v ./...
+go vet ./...
+```
 
 ## Sumber Data & Lisensi
 
@@ -11,14 +113,14 @@ Seluruh data pada proyek ini bersumber dari repositori milik **Cahya DSN (`cahya
 
 > **Catatan versi regulasi:** Snapshot file SQL pada repositori ini mengacu pada **Kepmendagri No. 300.2.2-2138 Tahun 2025**. Repositori hulu [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah) sudah memiliki revisi lebih baru (seperti Kepmendagri No. 300.2.2-2430 Tahun 2025).
 
-## Daftar File & Ringkasan Data
+## Daftar File Sumber & Ringkasan Data
 
 | File | Format | Kolom / Pemetaan | Jumlah Data | Keterangan |
 | :--- | :--- | :--- | ---: | :--- |
-| `wilayah.sql` | SQL | `kode`, `nama` | 91.599 | 38 blok `INSERT` (satu blok per provinsi) |
-| `wilayah.csv` | CSV | `kode_wilayah`, `nama` | 91.599 | Hasil konversi `wilayah.sql` (+ 1 baris header = 91.600 baris) |
-| `wilayah_kodepos.sql` | SQL | `kode`, `kodepos` | 83.762 | 84 blok batch `INSERT` (per 1.000 baris) |
-| `wilayah_kodepos.csv` | CSV | `kode_wilayah`, `kode_pos` | 83.762 | Hasil konversi `wilayah_kodepos.sql` (+ 1 baris header) |
+| `source/wilayah.sql` | SQL | `kode`, `nama` | 91.599 | 38 blok `INSERT` (satu blok per provinsi) |
+| `source/wilayah.csv` | CSV | `kode_wilayah`, `nama` | 91.599 | Hasil konversi `wilayah.sql` (+ 1 baris header = 91.600 baris) |
+| `source/wilayah_kodepos.sql` | SQL | `kode`, `kodepos` | 83.762 | 84 blok batch `INSERT` (per 1.000 baris) |
+| `source/wilayah_kodepos.csv` | CSV | `kode_wilayah`, `kode_pos` | 83.762 | Hasil konversi `wilayah_kodepos.sql` (+ 1 baris header) |
 
 ### Hierarki Level Wilayah (`wilayah`)
 

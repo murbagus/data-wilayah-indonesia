@@ -2,15 +2,15 @@
 
 Repositori ini berisi data wilayah administrasi pemerintahan Indonesia, pemetaan kode pos, data negara, benua, mata uang, dan provinsi/negara bagian dunia, serta aplikasi CLI berbasis **Go** (hanya *standard library*) untuk:
 
-1. Mengekstrak file sumber di `source/` (`wilayah.csv`, `wilayah_kodepos.csv`, `countries.csv`, dan `states.csv`) menjadi 8 file CSV bersih di folder `data/`.
-2. Menghasilkan **DDL SQL** (`postgres` atau `mysql`), **7 file CSV baru ber-ID** (mendukung **Integer efisien per tabel** maupun **UUID v7** monotonic RFC 9562) lengkap dengan relasi *foreign key*, penggabungan `provinsi` Indonesia & luar negeri, serta **`metadata.txt`** di dalam folder bertimestamp `generate/<YYYYMMDD_HHMMSS>/`.
+1. Mengekstrak file sumber di `source/` (`wilayah.csv`, `wilayah_kodepos.csv`, `countries.csv`, `states.csv`, dan `counties.csv`) menjadi 9 file CSV bersih di folder `data/`.
+2. Menghasilkan **DDL SQL** (`postgres` atau `mysql`), **7 file CSV baru ber-ID** (mendukung **Integer efisien per tabel** maupun **UUID v7** monotonic RFC 9562) lengkap dengan relasi *foreign key*, penggabungan `provinsi` & `kabupaten_kota` Indonesia dan luar negeri, serta **`metadata.txt`** di dalam folder bertimestamp `generate/<YYYYMMDD_HHMMSS>/`.
 
 ## Tujuan Proyek
 
 Proyek ini dibuat untuk menyediakan **skema database wilayah geografis global & administrasi Indonesia yang menggunakan *surrogate key* (`id`) terpisah**—bukan menjadikan `kode_wilayah` atau ID bawaan sumber eksternal sebagai *primary key*—sehingga:
 
 - Relasi antar tabel (`benua` → `negara`, `mata_uang` → `negara`, `negara` → `provinsi` → `kabupaten_kota` → `kecamatan` → `desa_kelurahan`) konsisten menggunakan tipe ID pilihan (`int` atau `uuidv7`).
-- Perubahan atau pemekaran `kode_wilayah` Indonesia di masa mendatang tidak merusak integritas relasi, sambil tetap mempertahankan `kode_wilayah` unik (dan `NULL` untuk provinsi di luar Indonesia).
+- Perubahan atau pemekaran `kode_wilayah` Indonesia di masa mendatang tidak merusak integritas relasi, sambil tetap mempertahankan `kode_wilayah` unik (dan `NULL` untuk provinsi maupun kabupaten/kota di luar Indonesia).
 - Data `kode_pos` terintegrasi langsung ke dalam tabel `desa_kelurahan`.
 
 ## Struktur Proyek
@@ -23,12 +23,14 @@ Proyek ini dibuat untuk menyediakan **skema database wilayah geografis global & 
 │   ├── wilayah_kodepos.sql
 │   ├── wilayah_kodepos.csv
 │   ├── countries.csv
-│   └── states.csv
+│   ├── states.csv
+│   └── counties.csv
 ├── data/                    # Hasil ekstraksi CSV bersih dari source/
 │   ├── benua.csv
 │   ├── mata_uang.csv
 │   ├── negara.csv
 │   ├── provinsi_luar.csv
+│   ├── kota_luar.csv
 │   ├── provinsi.csv
 │   ├── kabupaten_kota.csv
 │   ├── kecamatan.csv
@@ -57,7 +59,8 @@ go run .
 
 Mengekstrak seluruh dataset sumber ke folder `data/`:
 - Memecah `source/countries.csv` menjadi `data/benua.csv`, `data/mata_uang.csv`, dan `data/negara.csv`.
-- Mengekstrak subdivisi *top-level* (`parent_id` kosong, setara provinsi/negara bagian) dari `source/states.csv` ke `data/provinsi_luar.csv`.
+- Mengekstrak subdivisi *top-level* (`parent_id` kosong/NULL, setara provinsi/negara bagian) dari `source/states.csv` ke `data/provinsi_luar.csv`.
+- Mengekstrak subdivisi tingkat 2 (`parent_id` kosong/NULL dan `state_id` valid pada `provinsi_luar.csv`, setara kabupaten/kota) dari `source/counties.csv` ke `data/kota_luar.csv`.
 - Memecah `source/wilayah.csv` menjadi 4 file CSV sesuai level wilayah Indonesia dan menggabungkan `kode_pos` dari `source/wilayah_kodepos.csv` ke `data/desa_kelurahan.csv`.
 
 ```bash
@@ -69,6 +72,7 @@ Flag yang tersedia:
 - `-kodepos` — path file sumber kode pos Indonesia (default: `source/wilayah_kodepos.csv`)
 - `-countries` — path file sumber negara global (default: `source/countries.csv`)
 - `-states` — path file sumber provinsi/state global (default: `source/states.csv`)
+- `-counties` — path file sumber kabupaten/kota/county global (default: `source/counties.csv`)
 - `-out` — folder output hasil ekstraksi (default: `data`)
 
 Output di folder `data/`:
@@ -79,6 +83,7 @@ Output di folder `data/`:
 | `data/mata_uang.csv` | `id,mata_uang,nama_mata_uang,simbol_mata_uang` | 154 | Unik dari `currency`, `currency_name`, `currency_symbol` |
 | `data/negara.csv` | `id,id_benua,id_mata_uang,nama,iso3,iso2,numeric_code,kode_telepon,emoji,emojiU` | 250 | `id_benua` kosong untuk 2 wilayah tanpa `region` |
 | `data/provinsi_luar.csv` | `id,nama,id_negara` | 3.895 | Subdivisi *top-level* (`parent_id` kosong); 1.432 sub-level dilewati |
+| `data/kota_luar.csv` | `id,nama,id_provinsi` | 11.637 | `parent_id` kosong & `state_id` valid di `provinsi_luar.csv` (2.966 `parent_id` + 600 tanpa provinsi valid dilewati) |
 | `data/provinsi.csv` | `kode_wilayah,nama` | 38 | Provinsi Indonesia (Kepmendagri) |
 | `data/kabupaten_kota.csv` | `kode_wilayah,nama` | 514 | Kabupaten/Kota Indonesia |
 | `data/kecamatan.csv` | `kode_wilayah,nama` | 7.285 | Kecamatan Indonesia |
@@ -104,10 +109,14 @@ Flag yang tersedia:
 
 #### Aturan Pemetaan & Penggabungan saat `generate`
 
-1. **ID sumber digantikan:** Kolom `id` / `id_benua` bawaan pada `data/benua.csv`, `data/mata_uang.csv`, `data/negara.csv`, dan `data/provinsi_luar.csv` hanya digunakan sebagai kunci referensi sementara untuk memetakan relasi; seluruh `id` pada output `generate/` dihasilkan baru sesuai pilihan `-id` (`int` atau `uuidv7`).
-2. **Penggabungan `provinsi`:** File `generate/<timestamp>/provinsi.csv` menggabungkan 38 provinsi Indonesia dari `data/provinsi.csv` dengan 3.850 provinsi luar negeri dari `data/provinsi_luar.csv` (baris Indonesia dari `provinsi_luar.csv` otomatis dikecualikan agar tidak duplikat), menghasilkan total **3.888 baris**.
+1. **ID sumber digantikan:** Kolom `id` / `id_benua` bawaan pada `data/benua.csv`, `data/mata_uang.csv`, `data/negara.csv`, `data/provinsi_luar.csv`, dan `data/kota_luar.csv` hanya digunakan sebagai kunci referensi sementara untuk memetakan relasi; seluruh `id` pada output `generate/` dihasilkan baru sesuai pilihan `-id` (`int` atau `uuidv7`).
+2. **Penggabungan `provinsi` & `kabupaten_kota` (deteksi Indonesia dinamis dari data):**
+   - Negara Indonesia dideteksi langsung dari `data/negara.csv` (`iso2 = ID`) tanpa konstanta ID bawaan sumber.
+   - `generate/<timestamp>/provinsi.csv` menggabungkan 38 provinsi Indonesia dari `data/provinsi.csv` dengan 3.850 provinsi luar negeri dari `data/provinsi_luar.csv` (baris dengan `id_negara` milik Indonesia otomatis dikecualikan), total **3.888 baris**.
+   - `generate/<timestamp>/kabupaten_kota.csv` menggabungkan 514 kabupaten/kota Indonesia dari `data/kabupaten_kota.csv` dengan 11.129 kabupaten/kota luar negeri dari `data/kota_luar.csv` (baris yang `id_provinsi`-nya termasuk provinsi Indonesia pada `data/provinsi_luar.csv` otomatis dikecualikan secara dinamis), total **11.643 baris**.
 3. **Kolom nullable:**
    - `provinsi.kode_wilayah` (`VARCHAR(2) NULL`, `UNIQUE`): terisi kode 2 digit untuk provinsi Indonesia, dan `NULL` (kosong di CSV) untuk provinsi luar negeri.
+   - `kabupaten_kota.kode_wilayah` (`VARCHAR(5) NULL`, `UNIQUE`): terisi kode 5 digit (`xx.xx`) untuk kabupaten/kota Indonesia, dan `NULL` (kosong di CSV) untuk kabupaten/kota luar negeri.
    - `negara.benua_id` (`NULL`): kosong/`NULL` untuk wilayah yang tidak memiliki `region` pada sumber (`Bouvet Island` dan `Heard Island and McDonald Islands`).
 
 #### Skema & Efisiensi Pemilihan ID
@@ -118,7 +127,7 @@ Flag yang tersedia:
 | `mata_uang` | 154 | `id,mata_uang,nama_mata_uang,simbol_mata_uang` | `SMALLINT` | `TINYINT UNSIGNED` | `UUID` / `CHAR(36)` |
 | `negara` | 250 | `id,benua_id,mata_uang_id,nama,iso3,iso2,numeric_code,kode_telepon,emoji,emojiU` | `SMALLINT` | `TINYINT UNSIGNED` | `UUID` / `CHAR(36)` |
 | `provinsi` | 3.888 | `id,negara_id,kode_wilayah,nama` | `SMALLINT` | `SMALLINT UNSIGNED` | `UUID` / `CHAR(36)` |
-| `kabupaten_kota` | 514 | `id,provinsi_id,kode_wilayah,nama` | `SMALLINT` | `SMALLINT UNSIGNED` | `UUID` / `CHAR(36)` |
+| `kabupaten_kota` | 11.643 | `id,provinsi_id,kode_wilayah,nama` | `SMALLINT` | `SMALLINT UNSIGNED` | `UUID` / `CHAR(36)` |
 | `kecamatan` | 7.285 | `id,kabupaten_kota_id,kode_wilayah,nama` | `SMALLINT` | `SMALLINT UNSIGNED` | `UUID` / `CHAR(36)` |
 | `desa_kelurahan` | 83.762 | `id,kecamatan_id,kode_wilayah,nama,kode_pos` | `INTEGER` | `INT UNSIGNED` | `UUID` / `CHAR(36)` |
 
@@ -142,7 +151,7 @@ Data pada proyek ini bersumber dari dua repositori terbuka:
    - [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah) (`db/wilayah.sql`) — Kode dan data wilayah administrasi pemerintahan Indonesia (provinsi, kabupaten/kota, kecamatan, hingga desa/kelurahan).
    - [cahyadsn/wilayah_kodepos](https://github.com/cahyadsn/wilayah_kodepos) (`db/wilayah_kodepos.sql`) — Pemetaan kode pos 5 digit terhadap kode wilayah level 4 (desa/kelurahan).
 2. **Negara & Provinsi/State Dunia — Darshan Gada (`dr5hn`)** (**ODbL-1.0 / CC-BY-4.0**):
-   - [dr5hn/countries-states-cities-database](https://github.com/dr5hn/countries-states-cities-database) (`csv/countries.csv` dan `csv/states.csv`) — Daftar negara dunia (kode ISO, kode telepon, emoji, benua/region, mata uang) serta subdivisi administratif negara (*states/provinces*).
+   - [dr5hn/countries-states-cities-database](https://github.com/dr5hn/countries-states-cities-database) (`csv/countries.csv`, `csv/states.csv`, dan `csv/counties.csv`) — Daftar negara dunia (kode ISO, kode telepon, emoji, benua/region, mata uang) serta subdivisi administratif negara (*states/provinces* dan *counties/districts*).
 
 > **Catatan versi regulasi Indonesia:** Snapshot file SQL pada repositori ini mengacu pada **Kepmendagri No. 300.2.2-2138 Tahun 2025**. Repositori hulu [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah) mungkin memiliki revisi lebih baru.
 
@@ -156,6 +165,7 @@ Data pada proyek ini bersumber dari dua repositori terbuka:
 | `source/wilayah_kodepos.csv` | CSV | `kode_wilayah`, `kode_pos` | 83.762 | Hasil konversi `wilayah_kodepos.sql` (+ 1 baris header) |
 | `source/countries.csv` | CSV | `id`, `name`, `iso3`, `iso2`, `numeric_code`, `phonecode`, `currency*`, `region*`, `emoji*`, dll. | 250 | Sumber untuk `benua.csv`, `mata_uang.csv`, dan `negara.csv` |
 | `source/states.csv` | CSV | `id`, `name`, `country_id`, `parent_id`, dll. | 5.327 | 3.895 baris *top-level* (`parent_id` kosong) diekstrak ke `provinsi_luar.csv` |
+| `source/counties.csv` | CSV | `id`, `name`, `state_id`, `parent_id`, dll. | 15.203 | 11.637 baris (`parent_id` kosong & `state_id` valid) diekstrak ke `kota_luar.csv` |
 
 ### Hierarki Level Wilayah Indonesia (`wilayah`)
 
@@ -237,6 +247,7 @@ kode_wilayah, kode_pos
   - `source/wilayah_kodepos.csv`: **83.762** baris data (+ 1 baris header = 83.763 baris).
   - `source/countries.csv`: **250** baris data (+ 1 baris header = 251 baris).
   - `source/states.csv`: **5.327** baris data (+ 1 baris header = 5.328 baris; **3.895** baris *top-level* tanpa `parent_id`).
+  - `source/counties.csv`: **15.203** baris data (+ 1 baris header = 15.204 baris; **11.637** baris valid dengan `parent_id` kosong dan `state_id` ada di `data/provinsi_luar.csv`).
 - [ ] **Bersih dari sintaks SQL:** Tidak ada sisa keyword atau statement SQL (`DROP`, `CREATE`, `INSERT`, `VALUES`, `ALTER TABLE`, `SET`, `START TRANSACTION`, `COMMIT`, maupun komentar `--`).
 - [ ] **Escaping dan quoting benar:** Tidak ada *double apostrophe* (`''`) tersisa pada `wilayah.csv`, dan seluruh nilai teks (terutama yang mengandung koma) terbungkus tanda petik ganda `"..."`.
 - [ ] **Konsistensi format & encoding:** Disarankan menggunakan UTF-8 tanpa BOM serta menyeragamkan spasi setelah koma (pada header maupun baris data) sesuai kebutuhan parser CSV yang digunakan.

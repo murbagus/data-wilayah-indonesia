@@ -23,6 +23,7 @@ const (
 	fileProvinsi      = "provinsi.csv"
 	fileProvinsiLuar  = "provinsi_luar.csv"
 	fileKabupatenKota = "kabupaten_kota.csv"
+	fileKotaLuar      = "kota_luar.csv"
 	fileKecamatan     = "kecamatan.csv"
 	fileDesaKelurahan = "desa_kelurahan.csv"
 )
@@ -33,24 +34,28 @@ type Config struct {
 	KodePosPath   string
 	CountriesPath string
 	StatesPath    string
+	CountiesPath  string
 	OutputDir     string
 }
 
 // Stats summarizes extracted counts and execution duration.
 type Stats struct {
-	Benua               int
-	MataUang            int
-	Negara              int
-	Provinsi            int
-	ProvinsiLuar        int
-	ProvinsiLuarSkipped int
-	KabupatenKota       int
-	Kecamatan           int
-	DesaKelurahan       int
-	KodePosLoaded       int
-	KodePosSkipped      int
-	MissingKodePos      int
-	Duration            time.Duration
+	Benua                  int
+	MataUang               int
+	Negara                 int
+	Provinsi               int
+	ProvinsiLuar           int
+	ProvinsiLuarSkipped    int
+	KabupatenKota          int
+	KotaLuar               int
+	KotaLuarSkippedParent  int
+	KotaLuarSkippedNoState int
+	Kecamatan              int
+	DesaKelurahan          int
+	KodePosLoaded          int
+	KodePosSkipped         int
+	MissingKodePos         int
+	Duration               time.Duration
 }
 
 type csvOutput struct {
@@ -425,35 +430,41 @@ func extractCountries(countriesPath, outputDir string) (int, int, int, error) {
 	return len(benuaList), len(mataUangList), len(negaraList), nil
 }
 
-func extractStates(statesPath, outputDir string) (int, int, error) {
+func isEmptyOrNull(s string) bool {
+	v := strings.TrimSpace(s)
+	return v == "" || strings.EqualFold(v, "null")
+}
+
+func extractStates(statesPath, outputDir string) (int, int, map[string]struct{}, error) {
 	f, err := os.Open(statesPath)
 	if err != nil {
-		return 0, 0, fmt.Errorf("buka file states %s: %w", statesPath, err)
+		return 0, 0, nil, fmt.Errorf("buka file states %s: %w", statesPath, err)
 	}
 	defer f.Close()
 
 	br := bufio.NewReaderSize(f, ioBufferSize)
 	if err := stripUTF8BOM(br); err != nil {
-		return 0, 0, fmt.Errorf("baca BOM file states %s: %w", statesPath, err)
+		return 0, 0, nil, fmt.Errorf("baca BOM file states %s: %w", statesPath, err)
 	}
 
 	r := csv.NewReader(br)
 	header, err := r.Read()
 	if err != nil {
-		return 0, 0, fmt.Errorf("baca header states %s: %w", statesPath, err)
+		return 0, 0, nil, fmt.Errorf("baca header states %s: %w", statesPath, err)
 	}
 
 	col, err := indexCSVHeader(header, []string{"id", "name", "country_id", "parent_id"}, statesPath)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 
 	out, err := newCSVOutput(filepath.Join(outputDir, fileProvinsiLuar), []string{"id", "nama", "id_negara"})
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	defer out.Close()
 
+	validStateIDs := make(map[string]struct{}, 4096)
 	count := 0
 	skipped := 0
 	lineNum := 1
@@ -466,11 +477,11 @@ func extractStates(statesPath, outputDir string) (int, int, error) {
 		}
 		lineNum++
 		if err != nil {
-			return 0, 0, fmt.Errorf("baca baris %d pada %s: %w", lineNum, statesPath, err)
+			return 0, 0, nil, fmt.Errorf("baca baris %d pada %s: %w", lineNum, statesPath, err)
 		}
 
 		// Hanya ambil subdivisi top-level (setara provinsi/state, tanpa parent_id).
-		if strings.TrimSpace(rec[col["parent_id"]]) != "" {
+		if !isEmptyOrNull(rec[col["parent_id"]]) {
 			skipped++
 			continue
 		}
@@ -479,21 +490,106 @@ func extractStates(statesPath, outputDir string) (int, int, error) {
 		nama := strings.TrimSpace(rec[col["name"]])
 		idNegara := strings.TrimSpace(rec[col["country_id"]])
 		if id == "" || nama == "" || idNegara == "" {
-			return 0, 0, fmt.Errorf("baris %d pada %s memiliki id/name/country_id kosong", lineNum, statesPath)
+			return 0, 0, nil, fmt.Errorf("baris %d pada %s memiliki id/name/country_id kosong", lineNum, statesPath)
 		}
 
 		row[0], row[1], row[2] = id, nama, idNegara
 		if err := out.Write(row); err != nil {
-			return 0, 0, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, fileProvinsiLuar, err)
+			return 0, 0, nil, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, fileProvinsiLuar, err)
+		}
+		validStateIDs[id] = struct{}{}
+		count++
+	}
+
+	if err := out.Close(); err != nil {
+		return 0, 0, nil, fmt.Errorf("simpan %s: %w", fileProvinsiLuar, err)
+	}
+
+	return count, skipped, validStateIDs, nil
+}
+
+func extractCounties(countiesPath, outputDir string, validStateIDs map[string]struct{}) (int, int, int, error) {
+	f, err := os.Open(countiesPath)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("buka file counties %s: %w", countiesPath, err)
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, ioBufferSize)
+	if err := stripUTF8BOM(br); err != nil {
+		return 0, 0, 0, fmt.Errorf("baca BOM file counties %s: %w", countiesPath, err)
+	}
+
+	r := csv.NewReader(br)
+	header, err := r.Read()
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("baca header counties %s: %w", countiesPath, err)
+	}
+
+	col, err := indexCSVHeader(header, []string{"id", "name", "state_id", "parent_id"}, countiesPath)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+
+	out, err := newCSVOutput(filepath.Join(outputDir, fileKotaLuar), []string{"id", "nama", "id_provinsi"})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer out.Close()
+
+	count := 0
+	skippedParent := 0
+	skippedNoState := 0
+	lineNum := 1
+	row := make([]string, 3)
+
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		lineNum++
+		if err != nil {
+			return 0, 0, 0, fmt.Errorf("baca baris %d pada %s: %w", lineNum, countiesPath, err)
+		}
+
+		// Hanya ambil kabupaten/kota dengan parent_id kosong atau NULL.
+		if !isEmptyOrNull(rec[col["parent_id"]]) {
+			skippedParent++
+			continue
+		}
+
+		id := strings.TrimSpace(rec[col["id"]])
+		nama := strings.TrimSpace(rec[col["name"]])
+		idProvinsi := strings.TrimSpace(rec[col["state_id"]])
+		if id == "" || nama == "" {
+			return 0, 0, 0, fmt.Errorf("baris %d pada %s memiliki id atau name kosong", lineNum, countiesPath)
+		}
+
+		// Pastikan state_id terisi dan berelasi valid dengan provinsi_luar.csv.
+		if isEmptyOrNull(idProvinsi) {
+			skippedNoState++
+			continue
+		}
+		if validStateIDs != nil {
+			if _, ok := validStateIDs[idProvinsi]; !ok {
+				skippedNoState++
+				continue
+			}
+		}
+
+		row[0], row[1], row[2] = id, nama, idProvinsi
+		if err := out.Write(row); err != nil {
+			return 0, 0, 0, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, fileKotaLuar, err)
 		}
 		count++
 	}
 
 	if err := out.Close(); err != nil {
-		return 0, 0, fmt.Errorf("simpan %s: %w", fileProvinsiLuar, err)
+		return 0, 0, 0, fmt.Errorf("simpan %s: %w", fileKotaLuar, err)
 	}
 
-	return count, skipped, nil
+	return count, skippedParent, skippedNoState, nil
 }
 
 // Extract splits source wilayah, kodepos, countries, and states CSVs into clean CSV files in cfg.OutputDir.
@@ -515,13 +611,25 @@ func Extract(cfg Config) (Stats, error) {
 		stats.Negara = negaraCnt
 	}
 
+	var validStateIDs map[string]struct{}
 	if cfg.StatesPath != "" {
-		provLuarCnt, provLuarSkip, err := extractStates(cfg.StatesPath, cfg.OutputDir)
+		provLuarCnt, provLuarSkip, stateIDs, err := extractStates(cfg.StatesPath, cfg.OutputDir)
 		if err != nil {
 			return stats, err
 		}
 		stats.ProvinsiLuar = provLuarCnt
 		stats.ProvinsiLuarSkipped = provLuarSkip
+		validStateIDs = stateIDs
+	}
+
+	if cfg.CountiesPath != "" {
+		kotaLuarCnt, skipParent, skipNoState, err := extractCounties(cfg.CountiesPath, cfg.OutputDir, validStateIDs)
+		if err != nil {
+			return stats, err
+		}
+		stats.KotaLuar = kotaLuarCnt
+		stats.KotaLuarSkippedParent = skipParent
+		stats.KotaLuarSkippedNoState = skipNoState
 	}
 
 	kodePosMap, skipped, err := loadKodePos(cfg.KodePosPath)

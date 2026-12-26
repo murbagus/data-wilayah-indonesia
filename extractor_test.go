@@ -64,6 +64,7 @@ func TestExtract(t *testing.T) {
 	kodePosPath := filepath.Join(tmp, "wilayah_kodepos.csv")
 	countriesPath := filepath.Join(tmp, "countries.csv")
 	statesPath := filepath.Join(tmp, "states.csv")
+	countiesPath := filepath.Join(tmp, "counties.csv")
 	outDir := filepath.Join(tmp, "out")
 
 	wilayahContent := strings.Join([]string{
@@ -100,8 +101,18 @@ func TestExtract(t *testing.T) {
 		"id,name,country_id,country_code,level,parent_id",
 		`1822,Aceh,102,ID,1,`,
 		`3909,"New South Wales",14,AU,1,`,
-		`3910,Victoria,14,AU,1,`,
+		`3910,Victoria,14,AU,1,NULL`,
 		`9999,"Sub District",14,AU,2,3909`,
+	}, "\n") + "\n"
+
+	countiesContent := strings.Join([]string{
+		"id,name,state_id,country_id,parent_id",
+		`8367,"Kabupaten Aceh Selatan",1822,102,`,
+		`9001,Sydney,3909,14,`,
+		`9002,Melbourne,3910,14,NULL`,
+		`9003,"Sub County",3909,14,9001`,
+		`9004,"No State County",,14,`,
+		`9005,"Orphan Sub-State County",9999,14,`,
 	}, "\n") + "\n"
 
 	for path, content := range map[string]string{
@@ -109,6 +120,7 @@ func TestExtract(t *testing.T) {
 		kodePosPath:   kodePosContent,
 		countriesPath: countriesContent,
 		statesPath:    statesContent,
+		countiesPath:  countiesContent,
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatalf("write %s: %v", path, err)
@@ -120,6 +132,7 @@ func TestExtract(t *testing.T) {
 		KodePosPath:   kodePosPath,
 		CountriesPath: countriesPath,
 		StatesPath:    statesPath,
+		CountiesPath:  countiesPath,
 		OutputDir:     outDir,
 	})
 	if err != nil {
@@ -131,6 +144,9 @@ func TestExtract(t *testing.T) {
 	}
 	if stats.ProvinsiLuar != 3 || stats.ProvinsiLuarSkipped != 1 {
 		t.Errorf("unexpected provinsi_luar stats: got=(%d, skipped %d), want=(3, skipped 1)", stats.ProvinsiLuar, stats.ProvinsiLuarSkipped)
+	}
+	if stats.KotaLuar != 3 || stats.KotaLuarSkippedParent != 1 || stats.KotaLuarSkippedNoState != 2 {
+		t.Errorf("unexpected kota_luar stats: got=(%d, skipParent=%d, skipNoState=%d), want=(3, 1, 2)", stats.KotaLuar, stats.KotaLuarSkippedParent, stats.KotaLuarSkippedNoState)
 	}
 	if stats.Provinsi != 1 || stats.KabupatenKota != 1 || stats.Kecamatan != 1 || stats.DesaKelurahan != 3 {
 		t.Errorf("unexpected wilayah stats: %+v", stats)
@@ -184,6 +200,15 @@ func TestExtract(t *testing.T) {
 				{"1822", "Aceh", "102"},
 				{"3909", "New South Wales", "14"},
 				{"3910", "Victoria", "14"},
+			},
+		},
+		{
+			file: fileKotaLuar,
+			want: [][]string{
+				{"id", "nama", "id_provinsi"},
+				{"8367", "Kabupaten Aceh Selatan", "1822"},
+				{"9001", "Sydney", "3909"},
+				{"9002", "Melbourne", "3910"},
 			},
 		},
 		{

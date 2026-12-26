@@ -102,13 +102,17 @@ func writeSampleDataDir(t *testing.T, dir string) {
 		fileNegara: "id,id_benua,id_mata_uang,nama,iso3,iso2,numeric_code,kode_telepon,emoji,emojiU\n" +
 			"14,5,1,Australia,AUS,AU,036,61,🇦🇺,U+1F1E6 U+1F1FA\n" +
 			"30,,3,Bouvet Island,BVT,BV,074,55,🇧🇻,U+1F1E7 U+1F1FB\n" +
-			"102,3,2,Indonesia,IDN,ID,360,62,🇮🇩,U+1F1EE U+1F1E9\n",
+			"999,3,2,Indonesia,IDN,ID,360,62,🇮🇩,U+1F1EE U+1F1E9\n",
 		fileProvinsi: "kode_wilayah,nama\n11,Aceh\n12,Sumatera Utara\n",
 		fileProvinsiLuar: "id,nama,id_negara\n" +
-			"1822,Aceh (Harus Dilewati),102\n" +
+			"7777,Aceh (Harus Dilewati),999\n" +
 			"3909,New South Wales,14\n" +
 			"3910,Victoria,14\n",
 		fileKabupatenKota: "kode_wilayah,nama\n11.01,Kabupaten Aceh Selatan\n12.07,Kabupaten Deli Serdang\n",
+		fileKotaLuar: "id,nama,id_provinsi\n" +
+			"8888,Aceh Selatan (Harus Dilewati),7777\n" +
+			"9001,Sydney,3909\n" +
+			"9002,Melbourne,3910\n",
 		fileKecamatan:     "kode_wilayah,nama\n11.01.02,Kluet Utara\n12.07.28,Lubuk Pakam\n",
 		fileDesaKelurahan: "kode_wilayah,nama,kode_pos\n" +
 			"11.01.02.2018,Pasi Kuala Ba'u,23771\n" +
@@ -144,6 +148,7 @@ func TestGenerateIntAndUUIDv7(t *testing.T) {
 				"mata_uang_id SMALLINT NOT NULL",
 				"negara_id SMALLINT NOT NULL",
 				"kode_wilayah VARCHAR(2) NULL",
+				"kode_wilayah VARCHAR(5) NULL",
 				"numeric_code VARCHAR(3) NOT NULL",
 				"CONSTRAINT uq_negara_numeric_code UNIQUE (numeric_code)",
 				"CONSTRAINT fk_negara_benua FOREIGN KEY (benua_id) REFERENCES benua (id)",
@@ -188,6 +193,7 @@ func TestGenerateIntAndUUIDv7(t *testing.T) {
 				"mata_uang_id TINYINT UNSIGNED NOT NULL",
 				"negara_id TINYINT UNSIGNED NOT NULL",
 				"kode_wilayah VARCHAR(2) NULL",
+				"kode_wilayah VARCHAR(5) NULL",
 				"numeric_code VARCHAR(3) NOT NULL",
 				"CONSTRAINT uq_negara_numeric_code UNIQUE (numeric_code)",
 				"provinsi_id TINYINT UNSIGNED NOT NULL",
@@ -312,13 +318,25 @@ func TestGenerateIntAndUUIDv7(t *testing.T) {
 				t.Fatalf("unexpected foreign provinsi row 4: %v", provRows[4])
 			}
 
-			// Verifikasi relasi provinsi -> kabupaten_kota -> kecamatan -> desa_kelurahan.
+			// Verifikasi relasi provinsi -> kabupaten_kota (gabungan Indonesia + luar) -> kecamatan -> desa_kelurahan.
+			if len(kabRows)-1 != 4 {
+				t.Fatalf("kabupaten_kota rows = %d, want 4 (got %v)", len(kabRows)-1, kabRows[1:])
+			}
 			provByCode := map[string]string{provRows[1][2]: provRows[1][0], provRows[2][2]: provRows[2][0]}
 			if kabRows[1][1] != provByCode["11"] || kabRows[2][1] != provByCode["12"] {
 				t.Fatalf("kabupaten_kota provinsi_id mismatch: kab=%v prov=%v", kabRows[1:], provByCode)
 			}
+			if kabRows[3][1] != provRows[3][0] || kabRows[3][2] != "" || kabRows[3][3] != "Sydney" {
+				t.Fatalf("unexpected foreign kabupaten_kota row 3: %v (want provinsi_id=%s)", kabRows[3], provRows[3][0])
+			}
+			if kabRows[4][1] != provRows[4][0] || kabRows[4][2] != "" || kabRows[4][3] != "Melbourne" {
+				t.Fatalf("unexpected foreign kabupaten_kota row 4: %v (want provinsi_id=%s)", kabRows[4], provRows[4][0])
+			}
 
 			kecByCode := map[string]string{kecRows[1][2]: kecRows[1][0], kecRows[2][2]: kecRows[2][0]}
+			if kecRows[1][1] != kabRows[1][0] || kecRows[2][1] != kabRows[2][0] {
+				t.Fatalf("kecamatan kabupaten_kota_id mismatch: kec=%v kab=%v", kecRows[1:], kabRows[1:3])
+			}
 			if desaRows[1][1] != kecByCode["11.01.02"] || desaRows[2][1] != kecByCode["12.07.28"] {
 				t.Fatalf("desa_kelurahan kecamatan_id mismatch: desa=%v kec=%v", desaRows[1:], kecByCode)
 			}

@@ -305,7 +305,7 @@ func Generate(cfg GenerateConfig) (GenerateStats, error) {
 
 	// 4. Provinsi (gabungan data/provinsi.csv Indonesia + data/provinsi_luar.csv non-Indonesia)
 	producer.ResetSequence()
-	provCount, provIDsByKode, err := processProvinsiMergedCSV(
+	provCount, provIDsByKode, provLuarGenIDs, indoProvSourceIDs, err := processProvinsiMergedCSV(
 		filepath.Join(cfg.DataDir, fileProvinsi),
 		filepath.Join(cfg.DataDir, fileProvinsiLuar),
 		filepath.Join(runDir, fileProvinsi),
@@ -326,17 +326,31 @@ func Generate(cfg GenerateConfig) (GenerateStats, error) {
 		},
 	})
 
-	// 5-7. Wilayah administrasi Indonesia level 2-4 (kabupaten_kota, kecamatan, desa_kelurahan)
-	wilayahJobs := []levelJob{
-		{
-			tableName:   "kabupaten_kota",
-			fileName:    fileKabupatenKota,
-			level:       2,
-			expectedIn:  2,
-			parentSlice: 2,
-			fkColumn:    "provinsi_id",
-			fkTable:     "provinsi",
+	// 5. Kabupaten/Kota (gabungan data/kabupaten_kota.csv Indonesia + data/kota_luar.csv non-Indonesia)
+	producer.ResetSequence()
+	kabCount, kabIDsByKode, err := processKabupatenKotaMergedCSV(
+		filepath.Join(cfg.DataDir, fileKabupatenKota),
+		filepath.Join(cfg.DataDir, fileKotaLuar),
+		filepath.Join(runDir, fileKabupatenKota),
+		producer,
+		provIDsByKode,
+		provLuarGenIDs,
+		indoProvSourceIDs,
+	)
+	if err != nil {
+		return stats, err
+	}
+	summaries = append(summaries, TableSummary{
+		Name:     "kabupaten_kota",
+		FileName: fileKabupatenKota,
+		Rows:     kabCount,
+		ForeignKeys: []ForeignKeySummary{
+			{Column: "provinsi_id", RefTable: "provinsi", Nullable: false},
 		},
+	})
+
+	// 6-7. Wilayah administrasi Indonesia level 3-4 (kecamatan, desa_kelurahan)
+	wilayahJobs := []levelJob{
 		{
 			tableName:   "kecamatan",
 			fileName:    fileKecamatan,
@@ -358,7 +372,7 @@ func Generate(cfg GenerateConfig) (GenerateStats, error) {
 		},
 	}
 
-	parentIDs := provIDsByKode
+	parentIDs := kabIDsByKode
 	for idx, job := range wilayahJobs {
 		producer.ResetSequence()
 		retainForChildren := idx < len(wilayahJobs)-1
@@ -654,17 +668,154 @@ func processProvinsiMergedCSV(
 	negaraIDs map[string]string,
 	indonesiaSourceID string,
 	indonesiaGenID string,
-) (int, map[string]string, error) {
+) (int, map[string]string, map[string]string, map[string]struct{}, error) {
 	out, err := newCSVOutput(outPath, []string{"id", "negara_id", "kode_wilayah", "nama"})
+	if err != nil {
+		return 0, nil, nil, nil, err
+	}
+	defer out.Close()
+
+	provIDsByKode := make(map[string]string, 64)
+	provLuarGenIDs := make(map[string]string, 4096)
+	indoProvSourceIDs := make(map[string]struct{}, 64)
+	count := 0
+
+	// Bagian 1: Provinsi Indonesia dari data/provinsi.csv (memiliki kode_wilayah 2 digit)
+	{
+		inFile, r, err := openCSVReader(indoPath)
+		if err != nil {
+			return 0, nil, nil, nil, err
+		}
+		defer inFile.Close()
+		r.ReuseRecord = true
+
+		if _, err := r.Read(); err != nil && !errors.Is(err, io.EOF) {
+			return 0, nil, nil, nil, fmt.Errorf("baca header %s: %w", indoPath, err)
+		}
+
+		outRow := make([]string, 4)
+		lineNum := 1
+		for {
+			rec, err := r.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			lineNum++
+			if err != nil {
+				return 0, nil, nil, nil, fmt.Errorf("baca baris %d pada %s: %w", lineNum, indoPath, err)
+			}
+			if len(rec) != 2 {
+				return 0, nil, nil, nil, fmt.Errorf("baris %d pada %s memiliki %d kolom, diharapkan 2", lineNum, indoPath, len(rec))
+			}
+
+			kode := strings.TrimSpace(rec[0])
+			nama := strings.TrimSpace(rec[1])
+			if classifyCode(kode) != 1 {
+				return 0, nil, nil, nil, fmt.Errorf("kode_wilayah tidak valid untuk provinsi pada baris %d: %q", lineNum, kode)
+			}
+
+			id, err := producer.Next()
+			if err != nil {
+				return 0, nil, nil, nil, err
+			}
+
+			outRow[0], outRow[1], outRow[2], outRow[3] = id, indonesiaGenID, kode, nama
+			if err := out.Write(outRow); err != nil {
+				return 0, nil, nil, nil, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, outPath, err)
+			}
+			provIDsByKode[kode] = id
+			count++
+		}
+	}
+
+	// Bagian 2: Provinsi luar negeri dari data/provinsi_luar.csv (kecuali Indonesia; kode_wilayah NULL / kosong)
+	{
+		inFile, r, err := openCSVReader(luarPath)
+		if err != nil {
+			return 0, nil, nil, nil, err
+		}
+		defer inFile.Close()
+
+		header, err := r.Read()
+		if err != nil {
+			return 0, nil, nil, nil, fmt.Errorf("baca header %s: %w", luarPath, err)
+		}
+		col, err := indexCSVHeader(header, []string{"id", "nama", "id_negara"}, luarPath)
+		if err != nil {
+			return 0, nil, nil, nil, err
+		}
+
+		outRow := make([]string, 4)
+		lineNum := 1
+		for {
+			rec, err := r.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			lineNum++
+			if err != nil {
+				return 0, nil, nil, nil, fmt.Errorf("baca baris %d pada %s: %w", lineNum, luarPath, err)
+			}
+
+			srcProvID := strings.TrimSpace(rec[col["id"]])
+			idNegara := strings.TrimSpace(rec[col["id_negara"]])
+			if srcProvID == "" {
+				return 0, nil, nil, nil, fmt.Errorf("baris %d pada %s memiliki id kosong", lineNum, luarPath)
+			}
+			if idNegara == indonesiaSourceID {
+				indoProvSourceIDs[srcProvID] = struct{}{}
+				continue
+			}
+
+			negaraGenID, ok := negaraIDs[idNegara]
+			if !ok {
+				return 0, nil, nil, nil, fmt.Errorf("negara (%q) tidak ditemukan untuk provinsi_luar pada baris %d", idNegara, lineNum)
+			}
+
+			nama := strings.TrimSpace(rec[col["nama"]])
+			if nama == "" {
+				return 0, nil, nil, nil, fmt.Errorf("baris %d pada %s memiliki nama kosong", lineNum, luarPath)
+			}
+
+			id, err := producer.Next()
+			if err != nil {
+				return 0, nil, nil, nil, err
+			}
+
+			outRow[0], outRow[1], outRow[2], outRow[3] = id, negaraGenID, "", nama
+			if err := out.Write(outRow); err != nil {
+				return 0, nil, nil, nil, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, outPath, err)
+			}
+			provLuarGenIDs[srcProvID] = id
+			count++
+		}
+	}
+
+	if err := out.Close(); err != nil {
+		return 0, nil, nil, nil, fmt.Errorf("simpan %s: %w", outPath, err)
+	}
+	return count, provIDsByKode, provLuarGenIDs, indoProvSourceIDs, nil
+}
+
+func processKabupatenKotaMergedCSV(
+	indoPath string,
+	luarPath string,
+	outPath string,
+	producer *idProducer,
+	provIDsByKode map[string]string,
+	provLuarGenIDs map[string]string,
+	indoProvSourceIDs map[string]struct{},
+) (int, map[string]string, error) {
+	out, err := newCSVOutput(outPath, []string{"id", "provinsi_id", "kode_wilayah", "nama"})
 	if err != nil {
 		return 0, nil, err
 	}
 	defer out.Close()
 
-	provIDsByKode := make(map[string]string, 64)
+	kabIDsByKode := make(map[string]string, 550)
 	count := 0
 
-	// Bagian 1: Provinsi Indonesia dari data/provinsi.csv (memiliki kode_wilayah 2 digit)
+	// Bagian 1: Kabupaten/Kota Indonesia dari data/kabupaten_kota.csv (kode_wilayah 5 digit)
 	{
 		inFile, r, err := openCSVReader(indoPath)
 		if err != nil {
@@ -694,8 +845,14 @@ func processProvinsiMergedCSV(
 
 			kode := strings.TrimSpace(rec[0])
 			nama := strings.TrimSpace(rec[1])
-			if classifyCode(kode) != 1 {
-				return 0, nil, fmt.Errorf("kode_wilayah tidak valid untuk provinsi pada baris %d: %q", lineNum, kode)
+			if classifyCode(kode) != 2 {
+				return 0, nil, fmt.Errorf("kode_wilayah tidak valid untuk kabupaten_kota pada baris %d: %q", lineNum, kode)
+			}
+
+			parentCode := kode[:2]
+			provGenID, ok := provIDsByKode[parentCode]
+			if !ok {
+				return 0, nil, fmt.Errorf("induk provinsi (%q) tidak ditemukan untuk kabupaten_kota %q pada baris %d", parentCode, kode, lineNum)
 			}
 
 			id, err := producer.Next()
@@ -703,16 +860,16 @@ func processProvinsiMergedCSV(
 				return 0, nil, err
 			}
 
-			outRow[0], outRow[1], outRow[2], outRow[3] = id, indonesiaGenID, kode, nama
+			outRow[0], outRow[1], outRow[2], outRow[3] = id, provGenID, kode, nama
 			if err := out.Write(outRow); err != nil {
 				return 0, nil, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, outPath, err)
 			}
-			provIDsByKode[kode] = id
+			kabIDsByKode[kode] = id
 			count++
 		}
 	}
 
-	// Bagian 2: Provinsi luar negeri dari data/provinsi_luar.csv (kecuali Indonesia; kode_wilayah NULL / kosong)
+	// Bagian 2: Kota/Kabupaten luar negeri dari data/kota_luar.csv (kecuali yang berinduk provinsi Indonesia; kode_wilayah NULL / kosong)
 	{
 		inFile, r, err := openCSVReader(luarPath)
 		if err != nil {
@@ -724,7 +881,7 @@ func processProvinsiMergedCSV(
 		if err != nil {
 			return 0, nil, fmt.Errorf("baca header %s: %w", luarPath, err)
 		}
-		col, err := indexCSVHeader(header, []string{"id", "nama", "id_negara"}, luarPath)
+		col, err := indexCSVHeader(header, []string{"id", "nama", "id_provinsi"}, luarPath)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -741,14 +898,14 @@ func processProvinsiMergedCSV(
 				return 0, nil, fmt.Errorf("baca baris %d pada %s: %w", lineNum, luarPath, err)
 			}
 
-			idNegara := strings.TrimSpace(rec[col["id_negara"]])
-			if idNegara == indonesiaSourceID {
+			idProvinsi := strings.TrimSpace(rec[col["id_provinsi"]])
+			if _, isIndo := indoProvSourceIDs[idProvinsi]; isIndo {
 				continue
 			}
 
-			negaraGenID, ok := negaraIDs[idNegara]
+			provGenID, ok := provLuarGenIDs[idProvinsi]
 			if !ok {
-				return 0, nil, fmt.Errorf("negara (%q) tidak ditemukan untuk provinsi_luar pada baris %d", idNegara, lineNum)
+				return 0, nil, fmt.Errorf("provinsi_luar (%q) tidak ditemukan untuk kota_luar pada baris %d", idProvinsi, lineNum)
 			}
 
 			nama := strings.TrimSpace(rec[col["nama"]])
@@ -761,7 +918,7 @@ func processProvinsiMergedCSV(
 				return 0, nil, err
 			}
 
-			outRow[0], outRow[1], outRow[2], outRow[3] = id, negaraGenID, "", nama
+			outRow[0], outRow[1], outRow[2], outRow[3] = id, provGenID, "", nama
 			if err := out.Write(outRow); err != nil {
 				return 0, nil, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, outPath, err)
 			}
@@ -772,7 +929,7 @@ func processProvinsiMergedCSV(
 	if err := out.Close(); err != nil {
 		return 0, nil, fmt.Errorf("simpan %s: %w", outPath, err)
 	}
-	return count, provIDsByKode, nil
+	return count, kabIDsByKode, nil
 }
 
 func processWilayahTableCSV(
@@ -990,7 +1147,7 @@ func writeTableDDL(b *strings.Builder, tbl TableSummary, idType IDType, dialect 
 		b.WriteString("    nama VARCHAR(100) NOT NULL,\n")
 		constraints = append(constraints, "CONSTRAINT uq_provinsi_kode_wilayah UNIQUE (kode_wilayah)")
 	case "kabupaten_kota":
-		b.WriteString("    kode_wilayah VARCHAR(5) NOT NULL,\n")
+		b.WriteString("    kode_wilayah VARCHAR(5) NULL,\n")
 		b.WriteString("    nama VARCHAR(100) NOT NULL,\n")
 		constraints = append(constraints, "CONSTRAINT uq_kabupaten_kota_kode_wilayah UNIQUE (kode_wilayah)")
 	case "kecamatan":
@@ -1045,9 +1202,9 @@ func writeDDL(path string, stats GenerateStats) error {
 	fmt.Fprintf(&b, "-- Dialek      : %s\n", stats.Dialect)
 	fmt.Fprintf(&b, "-- Tipe ID     : %s\n", stats.IDType)
 	fmt.Fprintf(&b, "-- Digenerate  : %s\n", stats.GeneratedAt.Format(time.RFC3339))
-	b.WriteString("-- Catatan     : Kolom kode_wilayah pada provinsi bernilai NULL untuk provinsi\n")
-	b.WriteString("--               di luar Indonesia; benua_id pada negara bernilai NULL jika\n")
-	b.WriteString("--               wilayah sumber tidak memiliki region.\n")
+	b.WriteString("-- Catatan     : Kolom kode_wilayah pada provinsi dan kabupaten_kota bernilai\n")
+	b.WriteString("--               NULL untuk wilayah di luar Indonesia; benua_id pada negara\n")
+	b.WriteString("--               bernilai NULL jika wilayah sumber tidak memiliki region.\n")
 	b.WriteString("-- ============================================================================\n\n")
 
 	// Drop tables in reverse dependency order for safe re-execution.

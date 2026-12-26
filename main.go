@@ -54,30 +54,36 @@ Penggunaan:
   wilayah-ekstraktor generate [flags]      Generate DDL & CSV ber-ID ke generate/<timestamp>/
 
 Flag untuk 'extract':
-  -wilayah string   Path ke file sumber wilayah.csv (default "source/wilayah.csv")
-  -kodepos string   Path ke file sumber wilayah_kodepos.csv (default "source/wilayah_kodepos.csv")
-  -out string       Folder output hasil ekstraksi (default "data")
+  -wilayah string     Path ke file sumber wilayah.csv (default "source/wilayah.csv")
+  -kodepos string     Path ke file sumber wilayah_kodepos.csv (default "source/wilayah_kodepos.csv")
+  -countries string   Path ke file sumber countries.csv (default "source/countries.csv")
+  -states string      Path ke file sumber states.csv (default "source/states.csv")
+  -out string         Folder output hasil ekstraksi (default "data")
 
 Flag untuk 'generate':
-  -data string      Folder sumber CSV hasil ekstraksi (default "data")
-  -out string       Folder dasar output generate (default "generate")
-  -id string        Jenis ID: int (efisien per tabel) atau uuidv7 (default "int")
-  -dialect string   Dialek SQL DDL: postgres atau mysql (default "postgres")`)
+  -data string        Folder sumber CSV hasil ekstraksi (default "data")
+  -out string         Folder dasar output generate (default "generate")
+  -id string          Jenis ID: int (efisien per tabel) atau uuidv7 (default "int")
+  -dialect string     Dialek SQL DDL: postgres atau mysql (default "postgres")`)
 }
 
 func runExtract(args []string) error {
 	fs := flag.NewFlagSet("extract", flag.ContinueOnError)
 	wilayahPath := fs.String("wilayah", "source/wilayah.csv", "path ke file sumber wilayah.csv")
 	kodePosPath := fs.String("kodepos", "source/wilayah_kodepos.csv", "path ke file sumber wilayah_kodepos.csv")
+	countriesPath := fs.String("countries", "source/countries.csv", "path ke file sumber countries.csv")
+	statesPath := fs.String("states", "source/states.csv", "path ke file sumber states.csv")
 	outputDir := fs.String("out", "data", "folder output hasil ekstraksi")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	stats, err := Extract(Config{
-		WilayahPath: *wilayahPath,
-		KodePosPath: *kodePosPath,
-		OutputDir:   *outputDir,
+		WilayahPath:   *wilayahPath,
+		KodePosPath:   *kodePosPath,
+		CountriesPath: *countriesPath,
+		StatesPath:    *statesPath,
+		OutputDir:     *outputDir,
 	})
 	if err != nil {
 		return err
@@ -126,7 +132,7 @@ func runInteractive(in io.Reader, out io.Writer) error {
 	fmt.Fprintln(out, "=== Wilayah Indonesia Ekstraktor CLI ===")
 	fmt.Fprintln(out, "Pilih mode operasi:")
 	fmt.Fprintln(out, "  1. Generate DDL & CSV baru dari data/ (dengan ID)")
-	fmt.Fprintln(out, "  2. Ekstrak source/wilayah.csv & wilayah_kodepos.csv ke data/")
+	fmt.Fprintln(out, "  2. Ekstrak seluruh source CSV (wilayah, kodepos, countries, states) ke data/")
 	modeChoice, err := promptChoice(reader, out, "Pilihan [1/2] (default 1): ", "1", []string{"1", "2"})
 	if err != nil {
 		return err
@@ -134,9 +140,11 @@ func runInteractive(in io.Reader, out io.Writer) error {
 
 	if modeChoice == "2" {
 		stats, err := Extract(Config{
-			WilayahPath: "source/wilayah.csv",
-			KodePosPath: "source/wilayah_kodepos.csv",
-			OutputDir:   "data",
+			WilayahPath:   "source/wilayah.csv",
+			KodePosPath:   "source/wilayah_kodepos.csv",
+			CountriesPath: "source/countries.csv",
+			StatesPath:    "source/states.csv",
+			OutputDir:     "data",
 		})
 		if err != nil {
 			return err
@@ -207,17 +215,21 @@ func promptChoice(r *bufio.Reader, out io.Writer, label, defaultVal string, vali
 }
 
 func printExtractStats(stats Stats) {
-	total := stats.Provinsi + stats.KabupatenKota + stats.Kecamatan + stats.DesaKelurahan
+	totalWilayah := stats.Provinsi + stats.KabupatenKota + stats.Kecamatan + stats.DesaKelurahan
 	fmt.Println("Ekstraksi selesai.")
-	fmt.Printf("  %-20s : %d baris\n", fileProvinsi, stats.Provinsi)
-	fmt.Printf("  %-20s : %d baris\n", fileKabupatenKota, stats.KabupatenKota)
-	fmt.Printf("  %-20s : %d baris\n", fileKecamatan, stats.Kecamatan)
-	fmt.Printf("  %-20s : %d baris\n", fileDesaKelurahan, stats.DesaKelurahan)
-	fmt.Printf("  %-20s : %d baris\n", "Total wilayah", total)
-	fmt.Printf("  %-20s : %d entri\n", "Kode pos dimuat", stats.KodePosLoaded)
-	fmt.Printf("  %-20s : %d baris\n", "Kode pos dilewati", stats.KodePosSkipped)
-	fmt.Printf("  %-20s : %d baris\n", "Desa tanpa kode pos", stats.MissingKodePos)
-	fmt.Printf("  %-20s : %v\n", "Durasi", stats.Duration)
+	fmt.Printf("  %-22s : %d baris\n", fileBenua, stats.Benua)
+	fmt.Printf("  %-22s : %d baris\n", fileMataUang, stats.MataUang)
+	fmt.Printf("  %-22s : %d baris\n", fileNegara, stats.Negara)
+	fmt.Printf("  %-22s : %d baris (sub-level dilewati: %d)\n", fileProvinsiLuar, stats.ProvinsiLuar, stats.ProvinsiLuarSkipped)
+	fmt.Printf("  %-22s : %d baris\n", fileProvinsi, stats.Provinsi)
+	fmt.Printf("  %-22s : %d baris\n", fileKabupatenKota, stats.KabupatenKota)
+	fmt.Printf("  %-22s : %d baris\n", fileKecamatan, stats.Kecamatan)
+	fmt.Printf("  %-22s : %d baris\n", fileDesaKelurahan, stats.DesaKelurahan)
+	fmt.Printf("  %-22s : %d baris\n", "Total wilayah ID", totalWilayah)
+	fmt.Printf("  %-22s : %d entri\n", "Kode pos dimuat", stats.KodePosLoaded)
+	fmt.Printf("  %-22s : %d baris\n", "Kode pos dilewati", stats.KodePosSkipped)
+	fmt.Printf("  %-22s : %d baris\n", "Desa tanpa kode pos", stats.MissingKodePos)
+	fmt.Printf("  %-22s : %v\n", "Durasi", stats.Duration)
 }
 
 func printGenerateStats(stats GenerateStats) {

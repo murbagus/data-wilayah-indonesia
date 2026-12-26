@@ -1,0 +1,155 @@
+id,mata_uang,nama_mata_uang,simbol_mata_uang
+1,AAD,Antarctican dollar,$
+2,AED,United Arab Emirates dirham,د.إ
+3,AFN,Afghan afghani,؋
+4,ALL,Albanian lek,Lek
+5,AMD,Armenian dram,֏
+6,AOA,Angolan kwanza,Kz
+7,ARS,Argentine peso,$
+8,AUD,Australian dollar,$
+9,AWG,Aruban florin,ƒ
+10,AZN,Azerbaijani manat,m
+11,BAM,Bosnia and Herzegovina convertible mark,KM
+12,BBD,Barbadian dollar,Bds$
+13,BDT,Bangladeshi taka,৳
+14,BHD,Bahraini dinar,د.ب
+15,BIF,Burundian franc,FBu
+16,BMD,Bermudian dollar,$
+17,BND,Brunei dollar,B$
+18,BOB,Bolivian boliviano,Bs.
+19,BRL,Brazilian real,R$
+20,BSD,Bahamian dollar,B$
+21,BTN,Bhutanese ngultrum,Nu.
+22,BWP,Botswana pula,P
+23,BYN,Belarusian ruble,Br
+24,BZD,Belize dollar,$
+25,CAD,Canadian dollar,$
+26,CDF,Congolese Franc,FC
+27,CHF,Swiss franc,CHf
+28,CLP,Chilean peso,$
+29,CNY,Chinese yuan,¥
+30,COP,Colombian peso,$
+31,CRC,Costa Rican colón,₡
+32,CUP,Cuban peso,$
+33,CVE,Cape Verdean escudo,$
+34,CZK,Czech koruna,Kč
+35,DJF,Djiboutian franc,Fdj
+36,DKK,Danish krone,Kr.
+37,DOP,Dominican peso,$
+38,DZD,Algerian dinar,دج
+39,EGP,Egyptian pound,ج.م
+40,ERN,Eritrean nakfa,Nfk
+41,ETB,Ethiopian birr,Nkf
+42,EUR,Euro,€
+43,FJD,Fijian dollar,FJ$
+44,FKP,Falkland Islands pound,£
+45,GBP,British pound,£
+46,GEL,Georgian lari,ლ
+47,GHS,Ghanaian cedi,GH₵
+48,GIP,Gibraltar pound,£
+49,GMD,Gambian dalasi,D
+50,GNF,Guinean franc,FG
+51,GTQ,Guatemalan quetzal,Q
+52,GYD,Guyanese dollar,$
+53,HKD,Hong Kong dollar,$
+54,HNL,Honduran lempira,L
+55,HTG,Haitian gourde,G
+56,HUF,Hungarian forint,Ft
+57,IDR,Indonesian rupiah,Rp
+58,ILS,Israeli new shekel,₪
+59,INR,Indian rupee,₹
+60,IQD,Iraqi dinar,د.ع
+61,IRR,Iranian rial,﷼
+62,ISK,Icelandic króna,ko
+63,JMD,Jamaican dollar,J$
+64,JOD,Jordanian dinar,د.أ
+65,JPY,Japanese yen,¥
+66,KES,Kenyan shilling,KSh
+67,KGS,Kyrgyzstani som,лв
+68,KHR,Cambodian riel,KHR
+69,KMF,Comorian franc,CF
+70,KPW,North Korean Won,₩
+71,KRW,Won,₩
+72,KWD,Kuwaiti dinar,د.ك
+73,KYD,Cayman Islands dollar,$
+74,KZT,Kazakhstani tenge,лв
+75,LAK,Lao kip,₭
+76,LBP,Lebanese pound,£
+77,LKR,Sri Lankan rupee,Rs
+78,LRD,Liberian dollar,$
+79,LSL,Lesotho loti,L
+80,LYD,Libyan dinar,د.ل
+81,MAD,Moroccan dirham,DH
+82,MDL,Moldovan leu,L
+83,MGA,Malagasy ariary,Ar
+84,MKD,Denar,ден
+85,MMK,Burmese kyat,K
+86,MNT,Mongolian tögrög,₮
+87,MOP,Macanese pataca,$
+88,MRU,Mauritanian ouguiya,UM
+89,MUR,Mauritian rupee,₨
+90,MVR,Maldivian rufiyaa,Rf
+91,MWK,Malawian kwacha,MK
+92,MXN,Mexican peso,$
+93,MYR,Malaysian ringgit,RM
+94,MZN,Mozambican metical,MT
+95,NAD,Namibian dollar,$
+96,NGN,Nigerian naira,₦
+97,NIO,Nicaraguan córdoba,C$
+98,NOK,Norwegian krone,ko
+99,NPR,Nepalese rupee,₨
+100,NZD,New Zealand dollar,$
+101,OMR,Omani rial,ر.ع
+102,PAB,Panamanian balboa,B/.
+103,PEN,Peruvian sol,S/.
+104,PGK,Papua New Guinean kina,K
+105,PHP,Philippine peso,₱
+106,PKR,Pakistani rupee,₨
+107,PLN,Polish złoty,zł
+108,PYG,Paraguayan guarani,₲
+109,QAR,Qatari riyal,ر.ق
+110,RON,Romanian leu,lei
+111,RSD,Serbian dinar,din
+112,RUB,Russian ruble,₽
+113,RWF,Rwandan franc,FRw
+114,SAR,Saudi riyal,﷼
+115,SBD,Solomon Islands dollar,Si$
+116,SCR,Seychellois rupee,SRe
+117,SDG,Sudanese pound,ج.س
+118,SEK,Swedish krona,ko
+119,SGD,Singapore dollar,$
+120,SHP,Saint Helena pound,£
+121,SLE,Sierra Leonean leone,Le
+122,SOS,Somali shilling,Sh.so.
+123,SRD,Surinamese dollar,$
+124,SSP,South Sudanese pound,£
+125,STN,Dobra,Db
+126,SYP,Syrian pound,LS
+127,SZL,Lilangeni,E
+128,THB,Thai baht,฿
+129,TJS,Tajikistani somoni,SM
+130,TMT,Turkmenistan manat,T
+131,TND,Tunisian dinar,د.ت
+132,TOP,Tongan paʻanga,$
+133,TRY,Turkish lira,₺
+134,TTD,Trinidad and Tobago dollar,$
+135,TWD,New Taiwan dollar,$
+136,TZS,Tanzanian shilling,TSh
+137,UAH,Ukrainian hryvnia,₴
+138,UGX,Ugandan shilling,USh
+139,USD,United States dollar,$
+140,UYU,Uruguayan peso,$
+141,UZS,Uzbekistani soʻm,лв
+142,VES,Bolívar,Bs
+143,VND,Vietnamese đồng,₫
+144,VUV,Vanuatu vatu,VT
+145,WST,Samoan tālā,SAT
+146,XAF,Central African CFA franc,FCFA
+147,XCD,Eastern Caribbean dollar,$
+148,XCG,Caribbean guilder,Cg
+149,XOF,West African CFA franc,CFA
+150,XPF,CFP franc,₣
+151,YER,Yemeni rial,﷼
+152,ZAR,South African rand,R
+153,ZMW,Zambian kwacha,ZK
+154,ZWG,Zimbabwe Gold,ZiG

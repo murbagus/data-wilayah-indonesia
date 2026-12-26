@@ -62,6 +62,8 @@ func TestExtract(t *testing.T) {
 	tmp := t.TempDir()
 	wilayahPath := filepath.Join(tmp, "wilayah.csv")
 	kodePosPath := filepath.Join(tmp, "wilayah_kodepos.csv")
+	countriesPath := filepath.Join(tmp, "countries.csv")
+	statesPath := filepath.Join(tmp, "states.csv")
 	outDir := filepath.Join(tmp, "out")
 
 	wilayahContent := strings.Join([]string{
@@ -86,22 +88,50 @@ func TestExtract(t *testing.T) {
 		"COMMIT,",
 	}, "\r\n") + "\r\n"
 
-	if err := os.WriteFile(wilayahPath, []byte(wilayahContent), 0o644); err != nil {
-		t.Fatalf("write wilayah: %v", err)
-	}
-	if err := os.WriteFile(kodePosPath, []byte(kodePosContent), 0o644); err != nil {
-		t.Fatalf("write kodepos: %v", err)
+	countriesContent := strings.Join([]string{
+		"id,name,iso3,iso2,numeric_code,phonecode,currency,currency_name,currency_symbol,region,region_id,emoji,emojiU",
+		`102,Indonesia,IDN,ID,360,62,IDR,"Indonesian rupiah",Rp,Asia,3,🇮🇩,"U+1F1EE U+1F1E9"`,
+		`14,Australia,AUS,AU,036,61,AUD,"Australian dollar",$,Oceania,5,🇦🇺,"U+1F1E6 U+1F1FA"`,
+		`30,"Bouvet Island",BVT,BV,074,55,NOK,"Norwegian krone",kr,,,🇧🇻,"U+1F1E7 U+1F1FB"`,
+		`165,Norway,NOR,NO,578,47,NOK,"Norwegian krone",kr,Europe,4,🇳🇴,"U+1F1F3 U+1F1F4"`,
+	}, "\n") + "\n"
+
+	statesContent := strings.Join([]string{
+		"id,name,country_id,country_code,level,parent_id",
+		`1822,Aceh,102,ID,1,`,
+		`3909,"New South Wales",14,AU,1,`,
+		`3910,Victoria,14,AU,1,`,
+		`9999,"Sub District",14,AU,2,3909`,
+	}, "\n") + "\n"
+
+	for path, content := range map[string]string{
+		wilayahPath:   wilayahContent,
+		kodePosPath:   kodePosContent,
+		countriesPath: countriesContent,
+		statesPath:    statesContent,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
 	}
 
 	stats, err := Extract(Config{
-		WilayahPath: wilayahPath,
-		KodePosPath: kodePosPath,
-		OutputDir:   outDir,
+		WilayahPath:   wilayahPath,
+		KodePosPath:   kodePosPath,
+		CountriesPath: countriesPath,
+		StatesPath:    statesPath,
+		OutputDir:     outDir,
 	})
 	if err != nil {
 		t.Fatalf("Extract() error: %v", err)
 	}
 
+	if stats.Benua != 3 || stats.MataUang != 3 || stats.Negara != 4 {
+		t.Errorf("unexpected global stats: %+v", stats)
+	}
+	if stats.ProvinsiLuar != 3 || stats.ProvinsiLuarSkipped != 1 {
+		t.Errorf("unexpected provinsi_luar stats: got=(%d, skipped %d), want=(3, skipped 1)", stats.ProvinsiLuar, stats.ProvinsiLuarSkipped)
+	}
 	if stats.Provinsi != 1 || stats.KabupatenKota != 1 || stats.Kecamatan != 1 || stats.DesaKelurahan != 3 {
 		t.Errorf("unexpected wilayah stats: %+v", stats)
 	}
@@ -119,6 +149,43 @@ func TestExtract(t *testing.T) {
 		file string
 		want [][]string
 	}{
+		{
+			file: fileBenua,
+			want: [][]string{
+				{"id_benua", "benua"},
+				{"3", "Asia"},
+				{"4", "Europe"},
+				{"5", "Oceania"},
+			},
+		},
+		{
+			file: fileMataUang,
+			want: [][]string{
+				{"id", "mata_uang", "nama_mata_uang", "simbol_mata_uang"},
+				{"1", "AUD", "Australian dollar", "$"},
+				{"2", "IDR", "Indonesian rupiah", "Rp"},
+				{"3", "NOK", "Norwegian krone", "kr"},
+			},
+		},
+		{
+			file: fileNegara,
+			want: [][]string{
+				{"id", "id_benua", "id_mata_uang", "nama", "iso3", "iso2", "numeric_code", "kode_telepon", "emoji", "emojiU"},
+				{"102", "3", "2", "Indonesia", "IDN", "ID", "360", "62", "🇮🇩", "U+1F1EE U+1F1E9"},
+				{"14", "5", "1", "Australia", "AUS", "AU", "036", "61", "🇦🇺", "U+1F1E6 U+1F1FA"},
+				{"30", "", "3", "Bouvet Island", "BVT", "BV", "074", "55", "🇧🇻", "U+1F1E7 U+1F1FB"},
+				{"165", "4", "3", "Norway", "NOR", "NO", "578", "47", "🇳🇴", "U+1F1F3 U+1F1F4"},
+			},
+		},
+		{
+			file: fileProvinsiLuar,
+			want: [][]string{
+				{"id", "nama", "id_negara"},
+				{"1822", "Aceh", "102"},
+				{"3909", "New South Wales", "14"},
+				{"3910", "Victoria", "14"},
+			},
+		},
 		{
 			file: fileProvinsi,
 			want: [][]string{

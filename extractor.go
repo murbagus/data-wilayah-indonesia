@@ -8,36 +8,49 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	ioBufferSize       = 256 * 1024
-	initialKodePosCap  = 85000
-	fileProvinsi       = "provinsi.csv"
-	fileKabupatenKota  = "kabupaten_kota.csv"
-	fileKecamatan      = "kecamatan.csv"
-	fileDesaKelurahan  = "desa_kelurahan.csv"
+	ioBufferSize      = 256 * 1024
+	initialKodePosCap = 85000
+	fileBenua         = "benua.csv"
+	fileMataUang      = "mata_uang.csv"
+	fileNegara        = "negara.csv"
+	fileProvinsi      = "provinsi.csv"
+	fileProvinsiLuar  = "provinsi_luar.csv"
+	fileKabupatenKota = "kabupaten_kota.csv"
+	fileKecamatan     = "kecamatan.csv"
+	fileDesaKelurahan = "desa_kelurahan.csv"
 )
 
 // Config holds input and output paths for extraction.
 type Config struct {
-	WilayahPath string
-	KodePosPath string
-	OutputDir   string
+	WilayahPath   string
+	KodePosPath   string
+	CountriesPath string
+	StatesPath    string
+	OutputDir     string
 }
 
 // Stats summarizes extracted counts and execution duration.
 type Stats struct {
-	Provinsi       int
-	KabupatenKota  int
-	Kecamatan      int
-	DesaKelurahan  int
-	KodePosLoaded  int
-	KodePosSkipped int
-	MissingKodePos int
-	Duration       time.Duration
+	Benua               int
+	MataUang            int
+	Negara              int
+	Provinsi            int
+	ProvinsiLuar        int
+	ProvinsiLuarSkipped int
+	KabupatenKota       int
+	Kecamatan           int
+	DesaKelurahan       int
+	KodePosLoaded       int
+	KodePosSkipped      int
+	MissingKodePos      int
+	Duration            time.Duration
 }
 
 type csvOutput struct {
@@ -93,6 +106,19 @@ func stripUTF8BOM(r *bufio.Reader) error {
 		return err
 	}
 	return nil
+}
+
+func indexCSVHeader(header []string, required []string, path string) (map[string]int, error) {
+	idx := make(map[string]int, len(header))
+	for i, col := range header {
+		idx[strings.TrimSpace(col)] = i
+	}
+	for _, req := range required {
+		if _, ok := idx[req]; !ok {
+			return nil, fmt.Errorf("kolom %q tidak ditemukan pada header %s", req, path)
+		}
+	}
+	return idx, nil
 }
 
 func isDigit(b byte) bool {
@@ -197,10 +223,306 @@ func loadKodePos(path string) (map[string]string, int, error) {
 	return kodePosMap, skipped, nil
 }
 
-// Extract splits source wilayah CSV into 4 hierarchy CSV files and joins postal codes for desa/kelurahan.
+type benuaRecord struct {
+	idBenua string
+	benua   string
+}
+
+type mataUangRecord struct {
+	kode   string
+	nama   string
+	simbol string
+}
+
+type negaraRecord struct {
+	id          string
+	idBenua     string
+	kodeUang    string
+	nama        string
+	iso3        string
+	iso2        string
+	numericCode string
+	kodeTelepon string
+	emoji       string
+	emojiU      string
+}
+
+func extractCountries(countriesPath, outputDir string) (int, int, int, error) {
+	f, err := os.Open(countriesPath)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("buka file countries %s: %w", countriesPath, err)
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, ioBufferSize)
+	if err := stripUTF8BOM(br); err != nil {
+		return 0, 0, 0, fmt.Errorf("baca BOM file countries %s: %w", countriesPath, err)
+	}
+
+	r := csv.NewReader(br)
+	header, err := r.Read()
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("baca header countries %s: %w", countriesPath, err)
+	}
+
+	requiredCols := []string{
+		"id", "name", "iso3", "iso2", "numeric_code", "phonecode",
+		"currency", "currency_name", "currency_symbol",
+		"region", "region_id", "emoji", "emojiU",
+	}
+	col, err := indexCSVHeader(header, requiredCols, countriesPath)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+
+	benuaMap := make(map[string]string)
+	mataUangMap := make(map[string]mataUangRecord)
+	negaraList := make([]negaraRecord, 0, 260)
+
+	lineNum := 1
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		lineNum++
+		if err != nil {
+			return 0, 0, 0, fmt.Errorf("baca baris %d pada %s: %w", lineNum, countriesPath, err)
+		}
+
+		id := strings.TrimSpace(rec[col["id"]])
+		nama := strings.TrimSpace(rec[col["name"]])
+		iso3 := strings.TrimSpace(rec[col["iso3"]])
+		iso2 := strings.TrimSpace(rec[col["iso2"]])
+		numericCode := strings.TrimSpace(rec[col["numeric_code"]])
+		kodeTelepon := strings.TrimSpace(rec[col["phonecode"]])
+		kodeUang := strings.TrimSpace(rec[col["currency"]])
+		namaUang := strings.TrimSpace(rec[col["currency_name"]])
+		simbolUang := strings.TrimSpace(rec[col["currency_symbol"]])
+		benua := strings.TrimSpace(rec[col["region"]])
+		idBenua := strings.TrimSpace(rec[col["region_id"]])
+		emoji := strings.TrimSpace(rec[col["emoji"]])
+		emojiU := strings.TrimSpace(rec[col["emojiU"]])
+
+		if id == "" || nama == "" {
+			return 0, 0, 0, fmt.Errorf("baris %d pada %s memiliki id atau name kosong", lineNum, countriesPath)
+		}
+
+		if idBenua != "" || benua != "" {
+			if idBenua == "" || benua == "" {
+				return 0, 0, 0, fmt.Errorf("baris %d pada %s memiliki region/region_id tidak lengkap (%q / %q)", lineNum, countriesPath, idBenua, benua)
+			}
+			if existing, ok := benuaMap[idBenua]; ok && existing != benua {
+				return 0, 0, 0, fmt.Errorf("konflik benua untuk region_id %q pada baris %d: %q vs %q", idBenua, lineNum, existing, benua)
+			}
+			benuaMap[idBenua] = benua
+		}
+
+		if kodeUang == "" {
+			return 0, 0, 0, fmt.Errorf("baris %d pada %s memiliki currency kosong", lineNum, countriesPath)
+		}
+		if existing, ok := mataUangMap[kodeUang]; ok {
+			if existing.nama != namaUang || existing.simbol != simbolUang {
+				return 0, 0, 0, fmt.Errorf("konflik data mata uang untuk %q pada baris %d: (%q, %q) vs (%q, %q)", kodeUang, lineNum, existing.nama, existing.simbol, namaUang, simbolUang)
+			}
+		} else {
+			mataUangMap[kodeUang] = mataUangRecord{
+				kode:   kodeUang,
+				nama:   namaUang,
+				simbol: simbolUang,
+			}
+		}
+
+		negaraList = append(negaraList, negaraRecord{
+			id:          id,
+			idBenua:     idBenua,
+			kodeUang:    kodeUang,
+			nama:        nama,
+			iso3:        iso3,
+			iso2:        iso2,
+			numericCode: numericCode,
+			kodeTelepon: kodeTelepon,
+			emoji:       emoji,
+			emojiU:      emojiU,
+		})
+	}
+
+	// Urutkan benua berdasarkan id_benua numerik (fallback string).
+	benuaList := make([]benuaRecord, 0, len(benuaMap))
+	for id, nama := range benuaMap {
+		benuaList = append(benuaList, benuaRecord{idBenua: id, benua: nama})
+	}
+	sort.Slice(benuaList, func(i, j int) bool {
+		ai, erri := strconv.Atoi(benuaList[i].idBenua)
+		aj, errj := strconv.Atoi(benuaList[j].idBenua)
+		if erri == nil && errj == nil {
+			return ai < aj
+		}
+		return benuaList[i].idBenua < benuaList[j].idBenua
+	})
+
+	benuaOut, err := newCSVOutput(filepath.Join(outputDir, fileBenua), []string{"id_benua", "benua"})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer benuaOut.Close()
+
+	for _, b := range benuaList {
+		if err := benuaOut.Write([]string{b.idBenua, b.benua}); err != nil {
+			return 0, 0, 0, fmt.Errorf("tulis %s: %w", fileBenua, err)
+		}
+	}
+
+	// Urutkan mata uang berdasarkan kode mata_uang alfabetis agar deterministik.
+	mataUangList := make([]mataUangRecord, 0, len(mataUangMap))
+	for _, m := range mataUangMap {
+		mataUangList = append(mataUangList, m)
+	}
+	sort.Slice(mataUangList, func(i, j int) bool {
+		return mataUangList[i].kode < mataUangList[j].kode
+	})
+
+	mataUangOut, err := newCSVOutput(
+		filepath.Join(outputDir, fileMataUang),
+		[]string{"id", "mata_uang", "nama_mata_uang", "simbol_mata_uang"},
+	)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer mataUangOut.Close()
+
+	mataUangIDByCode := make(map[string]string, len(mataUangList))
+	for i, m := range mataUangList {
+		idStr := strconv.Itoa(i + 1)
+		mataUangIDByCode[m.kode] = idStr
+		if err := mataUangOut.Write([]string{idStr, m.kode, m.nama, m.simbol}); err != nil {
+			return 0, 0, 0, fmt.Errorf("tulis %s: %w", fileMataUang, err)
+		}
+	}
+
+	negaraOut, err := newCSVOutput(
+		filepath.Join(outputDir, fileNegara),
+		[]string{"id", "id_benua", "id_mata_uang", "nama", "iso3", "iso2", "numeric_code", "kode_telepon", "emoji", "emojiU"},
+	)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer negaraOut.Close()
+
+	for _, n := range negaraList {
+		idMataUang := mataUangIDByCode[n.kodeUang]
+		if err := negaraOut.Write([]string{
+			n.id, n.idBenua, idMataUang, n.nama, n.iso3, n.iso2, n.numericCode, n.kodeTelepon, n.emoji, n.emojiU,
+		}); err != nil {
+			return 0, 0, 0, fmt.Errorf("tulis %s: %w", fileNegara, err)
+		}
+	}
+
+	if err := errors.Join(benuaOut.Close(), mataUangOut.Close(), negaraOut.Close()); err != nil {
+		return 0, 0, 0, fmt.Errorf("simpan output negara/benua/mata_uang: %w", err)
+	}
+
+	return len(benuaList), len(mataUangList), len(negaraList), nil
+}
+
+func extractStates(statesPath, outputDir string) (int, int, error) {
+	f, err := os.Open(statesPath)
+	if err != nil {
+		return 0, 0, fmt.Errorf("buka file states %s: %w", statesPath, err)
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, ioBufferSize)
+	if err := stripUTF8BOM(br); err != nil {
+		return 0, 0, fmt.Errorf("baca BOM file states %s: %w", statesPath, err)
+	}
+
+	r := csv.NewReader(br)
+	header, err := r.Read()
+	if err != nil {
+		return 0, 0, fmt.Errorf("baca header states %s: %w", statesPath, err)
+	}
+
+	col, err := indexCSVHeader(header, []string{"id", "name", "country_id", "parent_id"}, statesPath)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	out, err := newCSVOutput(filepath.Join(outputDir, fileProvinsiLuar), []string{"id", "nama", "id_negara"})
+	if err != nil {
+		return 0, 0, err
+	}
+	defer out.Close()
+
+	count := 0
+	skipped := 0
+	lineNum := 1
+	row := make([]string, 3)
+
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		lineNum++
+		if err != nil {
+			return 0, 0, fmt.Errorf("baca baris %d pada %s: %w", lineNum, statesPath, err)
+		}
+
+		// Hanya ambil subdivisi top-level (setara provinsi/state, tanpa parent_id).
+		if strings.TrimSpace(rec[col["parent_id"]]) != "" {
+			skipped++
+			continue
+		}
+
+		id := strings.TrimSpace(rec[col["id"]])
+		nama := strings.TrimSpace(rec[col["name"]])
+		idNegara := strings.TrimSpace(rec[col["country_id"]])
+		if id == "" || nama == "" || idNegara == "" {
+			return 0, 0, fmt.Errorf("baris %d pada %s memiliki id/name/country_id kosong", lineNum, statesPath)
+		}
+
+		row[0], row[1], row[2] = id, nama, idNegara
+		if err := out.Write(row); err != nil {
+			return 0, 0, fmt.Errorf("tulis baris %d ke %s: %w", lineNum, fileProvinsiLuar, err)
+		}
+		count++
+	}
+
+	if err := out.Close(); err != nil {
+		return 0, 0, fmt.Errorf("simpan %s: %w", fileProvinsiLuar, err)
+	}
+
+	return count, skipped, nil
+}
+
+// Extract splits source wilayah, kodepos, countries, and states CSVs into clean CSV files in cfg.OutputDir.
 func Extract(cfg Config) (Stats, error) {
 	start := time.Now()
 	var stats Stats
+
+	if err := os.MkdirAll(cfg.OutputDir, 0o755); err != nil {
+		return stats, fmt.Errorf("buat folder output %s: %w", cfg.OutputDir, err)
+	}
+
+	if cfg.CountriesPath != "" {
+		benuaCnt, mataUangCnt, negaraCnt, err := extractCountries(cfg.CountriesPath, cfg.OutputDir)
+		if err != nil {
+			return stats, err
+		}
+		stats.Benua = benuaCnt
+		stats.MataUang = mataUangCnt
+		stats.Negara = negaraCnt
+	}
+
+	if cfg.StatesPath != "" {
+		provLuarCnt, provLuarSkip, err := extractStates(cfg.StatesPath, cfg.OutputDir)
+		if err != nil {
+			return stats, err
+		}
+		stats.ProvinsiLuar = provLuarCnt
+		stats.ProvinsiLuarSkipped = provLuarSkip
+	}
 
 	kodePosMap, skipped, err := loadKodePos(cfg.KodePosPath)
 	if err != nil {
@@ -208,10 +530,6 @@ func Extract(cfg Config) (Stats, error) {
 	}
 	stats.KodePosLoaded = len(kodePosMap)
 	stats.KodePosSkipped = skipped
-
-	if err := os.MkdirAll(cfg.OutputDir, 0o755); err != nil {
-		return stats, fmt.Errorf("buat folder output %s: %w", cfg.OutputDir, err)
-	}
 
 	headerBase := []string{"kode_wilayah", "nama"}
 	headerDesa := []string{"kode_wilayah", "nama", "kode_pos"}
